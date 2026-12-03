@@ -22,6 +22,7 @@
   <div id="reader"></div>
   <div id="msg">카메라 켜는 중…</div>
   <div style="display:flex;gap:8px">
+    <button class="sub" id="zoom" hidden>🔍 2x</button>
     <button id="again" hidden>다시 스캔</button>
     <button class="sub" id="close">닫기</button>
   </div>
@@ -48,15 +49,41 @@ async function start() {
   done = false; $('again').hidden = true;
   $('msg').textContent = '카메라 켜는 중…';
   try {
-    if (!qr) qr = new Html5Qrcode('reader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], verbose: false });
+    if (!qr) qr = new Html5Qrcode('reader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], verbose: false,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true } });   // 폰 자체 QR 인식 기능이 있으면 그걸로 (더 빠르고 잘 읽음)
     await qr.start({ facingMode: 'environment' },
-      { fps: 12, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.75); return { width: s, height: s }; } },
+      { fps: 15, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.7); return { width: s, height: s }; },
+        // 고화질 + 자동 초점 (작은 라벨 QR용)
+        videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] } },
       onText, () => {});
-    $('msg').textContent = '라벨 QR을 네모 안에 맞춰주세요';
+    setupZoom();
+    $('msg').textContent = '라벨 QR을 네모 안에 맞춰주세요 · 너무 가까우면 초점이 안 맞아요 (10~15cm)';
   } catch (e) {
     $('msg').innerHTML = '카메라를 못 켰어요.<br>주소창 옆 아이콘 → 사이트 설정 → <b>카메라 허용</b> 후 다시 시도하세요.';
     $('again').hidden = false;
   }
+}
+
+// 확대: 폰이 지원하면 1x → 2x → 3x (가까이 대지 않고 작은 QR 읽기)
+let ZOOMS = [], zi = 0;
+function setupZoom() {
+  ZOOMS = []; zi = 0; $('zoom').hidden = true;
+  try {
+    const c = qr.getRunningTrackCapabilities();
+    if (c && c.zoom) {
+      ZOOMS = [1, 2, 3].filter(z => z >= c.zoom.min && z <= c.zoom.max);
+      if (ZOOMS.length > 1) {
+        zi = ZOOMS.indexOf(2) > -1 ? ZOOMS.indexOf(2) : 0;   // 기본 2배
+        qr.applyVideoConstraints({ advanced: [{ zoom: ZOOMS[zi] }] }).catch(() => {});
+        $('zoom').textContent = '🔍 ' + ZOOMS[zi] + 'x'; $('zoom').hidden = false;
+      }
+    }
+  } catch (e) {}
+}
+async function nextZoom() {
+  if (!ZOOMS.length) return; zi = (zi + 1) % ZOOMS.length;
+  try { await qr.applyVideoConstraints({ advanced: [{ zoom: ZOOMS[zi] }] }); } catch (e) {}
+  $('zoom').textContent = '🔍 ' + ZOOMS[zi] + 'x';
 }
 
 async function onText(text) {
@@ -73,6 +100,7 @@ async function onText(text) {
 }
 
 $('again').addEventListener('click', start);
+$('zoom').addEventListener('click', nextZoom);
 $('close').addEventListener('click', () => window.close());
 start();
 </script>
