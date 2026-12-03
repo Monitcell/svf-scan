@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SVF 라벨 스캔</title>
+<!-- 보안: 이 페이지는 외부로 데이터를 보낼 수 없게 막음(connect-src 'none'), 스캔 도구는 지문(integrity)이 맞을 때만 실행 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+" crossorigin="anonymous"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #fff; font-family: 'Noto Sans KR', 'Malgun Gothic', sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; box-sizing: border-box; }
+  #reader { width: min(94vw, 520px); border-radius: 12px; overflow: hidden; background: #000; }
+  #msg { text-align: center; line-height: 1.6; font-size: 15px; min-height: 48px; }
+  button { font: inherit; font-size: 15px; padding: 11px 22px; border-radius: 8px; border: none; background: #ff7c80; color: #fff; font-weight: bold; }
+  button.sub { background: #333; }
+  .ok { color: #7ee2a8; font-weight: bold; }
+</style>
+</head>
+<body>
+  <div id="reader"></div>
+  <div id="msg">카메라 켜는 중…</div>
+  <div style="display:flex;gap:8px">
+    <button id="again" hidden>다시 스캔</button>
+    <button class="sub" id="close">닫기</button>
+  </div>
+<script>
+// 이 페이지는 서버로 아무것도 보내지 않아요. 읽은 QR 글자는 이 창을 연 장부 화면에만 전달하고 바로 닫혀요.
+const $ = id => document.getElementById(id);
+const opener = window.opener;
+let qr = null, done = false, acked = false;
+// 돌아갈 장부 주소 (구글 웹앱 주소만 허용 → 다른 곳으로는 절대 안 보냄)
+const RET = (() => { try {
+  const m = location.hash.match(/ret=([^&]*)/), u = m ? decodeURIComponent(m[1]) : '';
+  return /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+\/|macros\/)s\/[\w-]+\/(exec|dev)(\?[\w=%.-]*)?$/.test(u) ? u : '';
+} catch (e) { return ''; } })();
+window.addEventListener('message', e => { if (e.data && e.data.svfAck) acked = true; });   // 장부 화면이 "받았어요" 답장
+history.replaceState(null, '', location.pathname);   // 주소창에서 돌아갈 주소 지우기
+
+function beep() {
+  try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
+  try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
+        o.frequency.value = 1500; g.gain.value = .08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .12); } catch (e) {}
+}
+
+async function start() {
+  done = false; $('again').hidden = true;
+  $('msg').textContent = '카메라 켜는 중…';
+  try {
+    if (!qr) qr = new Html5Qrcode('reader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], verbose: false });
+    await qr.start({ facingMode: 'environment' },
+      { fps: 12, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.75); return { width: s, height: s }; } },
+      onText, () => {});
+    $('msg').textContent = '라벨 QR을 네모 안에 맞춰주세요';
+  } catch (e) {
+    $('msg').innerHTML = '카메라를 못 켰어요.<br>주소창 옆 아이콘 → 사이트 설정 → <b>카메라 허용</b> 후 다시 시도하세요.';
+    $('again').hidden = false;
+  }
+}
+
+async function onText(text) {
+  if (done) return; done = true; beep();
+  try { await qr.stop(); } catch (e) {}
+  $('msg').innerHTML = '<span class="ok">✓ 읽었어요</span><br>장부 화면으로 돌아가요…';
+  if (opener && !opener.closed) try { opener.postMessage({ svfScan: text }, '*'); } catch (e) {}
+  // 1) 장부 화면이 받으면 이 창 닫기  2) 못 받으면 장부 주소로 돌아가면서 전달
+  setTimeout(() => {
+    if (acked) { window.close(); setTimeout(() => { $('msg').innerHTML = '<span class="ok">✓ 입력됐어요</span><br>이 탭은 닫아도 돼요.'; }, 300); return; }
+    if (RET) { location.replace(RET + '#scan=' + encodeURIComponent(text)); return; }
+    $('msg').innerHTML = '장부 화면에서 📷 버튼으로 열어야 자동 입력돼요.'; $('again').hidden = false;
+  }, opener ? 900 : 0);
+}
+
+$('again').addEventListener('click', start);
+$('close').addEventListener('click', () => window.close());
+start();
+</script>
+</body>
+</html>
